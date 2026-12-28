@@ -67,3 +67,7 @@ La scansione richiede una chiave TMDB valida. Non si tratta di un database stati
 Copia tutti i file del pacchetto sorgente (incluse la cartella repo/ e le cartelle degli addon) nella radice di mariorascato-create/kodi-tvfilmliberi, mantenendo .nojekyll, e pubblica su main. Verifica che GitHub Pages serva repo/addons.xml e la versione 1.2.0. Gli URL e gli identificativi addon non sono cambiati; il servizio continua a controllare lo stesso indirizzo. Per installare subito, usa lo ZIP plugin.video.tvfilmliberi-1.2.0.zip con Kodi > Installa da file zip. I test locali non includono il dispositivo Kodi né chiamate TMDB con una chiave reale.
 
 Test locali: python3 -m unittest discover -s tests -v
+
+## Versione 1.2.1 – ricerca per anno
+
+Dal menu principale **Film per anno**, oppure in **Scopri film → Ricerca film per anno**, seleziona un anno recente, un decennio o inserisci direttamente un anno dal 1888 all'anno corrente. Scegli poi tutti i film, i film disponibili sulle piattaforme del paese selezionato, un genere oppure cerca un titolo di quell'anno. I risultati sono riferiti alla data di uscita primaria TMDB e sono ordinati dal più recente, con pagine successive nel catalogo. Il servizio continua a usare lo stesso indirizzo GitHub Pages. Serve la chiave TMDB già configurata.

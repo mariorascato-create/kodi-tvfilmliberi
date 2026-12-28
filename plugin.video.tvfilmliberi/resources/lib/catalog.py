@@ -26,6 +26,40 @@ def recent_params(region='IT', days=DAYS, today=None):
             'release_date.lte': today.isoformat(), 'sort_by': 'primary_release_date.desc'}
 
 
+FIRST_YEAR = 1888
+
+
+def valid_year(value, today=None):
+    """Anno intero di uscita, dal cinema delle origini a oggi."""
+    today = today or date.today()
+    value = str(value).strip()
+    if not (len(value) == 4 and value.isascii() and value.isdigit()):
+        raise ValueError('Anno non valido')
+    year = int(value)
+    if not FIRST_YEAR <= year <= today.year:
+        raise ValueError('Anno fuori intervallo')
+    return year
+
+
+def year_params(year, genre=None, available=False, region='IT', today=None):
+    today = today or date.today()
+    year = valid_year(year, today)
+    params = {'primary_release_year': year, 'include_adult': 'false',
+              'primary_release_date.lte': min(today, date(year, 12, 31)).isoformat(),
+              'sort_by': 'primary_release_date.desc'}
+    if genre:
+        params['with_genres'] = str(genre)
+    if available:
+        params.update({'watch_region': region_code(region),
+                       'with_watch_monetization_types': KINDS})
+    return params
+
+
+def year_movies(items, year, today=None):
+    year = valid_year(year, today)
+    return [m for m in unique_movies(items, today) if m['release_date'][:4] == str(year)]
+
+
 def providers(key, region='IT'):
     data = S.tmdb('/watch/providers/movie', key, {'watch_region': region_code(region)}, ttl=0, strict=True)
     found = {}
@@ -165,18 +199,22 @@ def request(profile):
         f.write(str(time.time()))
 
 
-def search(key, query, region='IT', limit=5):
+def search(key, query, region='IT', limit=5, year=None):
     rows = []
     total = 0
     pages = 0
     max_pages = 1
+    params = {'query': query, 'region': region_code(region), 'include_adult': 'false'}
+    if year is not None:
+        params.pop('region')
+        params['primary_release_year'] = valid_year(year)
     for page in range(1, limit + 1):
-        d = S.tmdb('/search/movie', key, {'query': query, 'region': region_code(region),
-                   'include_adult': 'false', 'page': page}, ttl=0, strict=True)
+        d = S.tmdb('/search/movie', key, dict(params, page=page), ttl=0, strict=True)
         total = int(d['total_results'])
         max_pages = int(d['total_pages'])
         rows.extend(d['results'])
         pages += 1
         if page >= max_pages:
             break
-    return unique_movies(rows), total, pages < max_pages
+    movies = year_movies(rows, year) if year is not None else unique_movies(rows)
+    return movies, total, pages < max_pages
