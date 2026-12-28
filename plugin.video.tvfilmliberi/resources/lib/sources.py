@@ -107,23 +107,30 @@ def custom(urls, ttl):
 IA_SEARCH = 'https://archive.org/advancedsearch.php'
 IA_META = 'https://archive.org/metadata/'
 
+# Solo opere dichiarate di pubblico dominio o con licenza Creative Commons,
+# esclusi contenuti per adulti e copie caricate da YouTube.
+LIBERI = (' AND licenseurl:(*publicdomain* OR *creativecommons*)'
+          ' AND NOT identifier:(y-2-mate* OR y2mate* OR youtube-*)'
+          ' AND NOT title:(y2mate OR nude OR stag OR fetish OR erotic OR porn OR xxx OR sex)'
+          ' AND NOT subject:(nudity OR erotic OR adult OR porn OR sexploitation OR stag)')
+
 # (titolo, query)
-IA_COLLECTIONS = [
-    ('I più visti', 'collection:(feature_films) AND mediatype:(movies)'),
-    ('Film in italiano', 'mediatype:(movies) AND language:(Italian OR ita OR italiano) AND collection:(feature_films OR classic_tv_and_movies OR silent_films)'),
-    ('Classici del cinema', 'collection:(classic_tv_and_movies OR feature_films) AND mediatype:(movies) AND year:[1930 TO 1965]'),
-    ('Film noir', 'collection:(film_noir) AND mediatype:(movies)'),
+IA_COLLECTIONS = [(t, q + LIBERI) for t, q in [
+    ('I più visti', 'collection:(feature_films) AND mediatype:(movies) AND year:[1890 TO 1977]'),
+    ('Cinema italiano delle origini', 'mediatype:(movies) AND (language:(Italian OR ita OR italiano) OR subject:(italian OR italia OR italy)) AND year:[1896 TO 1935]'),
+    ('Classici del cinema', 'collection:(feature_films) AND mediatype:(movies) AND year:[1930 TO 1965]'),
+    ('Film noir', 'mediatype:(movies) AND (collection:(film_noir) OR subject:(\"film noir\" OR noir))'),
     ('Fantascienza e horror', 'collection:(SciFi_Horror) AND mediatype:(movies)'),
-    ('Western', 'mediatype:(movies) AND collection:(feature_films) AND subject:(western)'),
-    ('Commedie', 'collection:(comedy_films OR feature_films) AND mediatype:(movies) AND subject:(comedy)'),
+    ('Western', 'mediatype:(movies) AND collection:(feature_films) AND subject:(western) AND year:[1890 TO 1977]'),
+    ('Commedie', 'collection:(feature_films) AND mediatype:(movies) AND subject:(comedy) AND year:[1890 TO 1977]'),
     ('Film muti', 'collection:(silent_films) AND mediatype:(movies)'),
     ('Cartoni animati classici', 'collection:(classic_cartoons) AND mediatype:(movies)'),
-    ('Documentari', 'collection:(documentaries) AND mediatype:(movies)'),
+    ('Documentari e filmati storici', 'collection:(prelinger) AND mediatype:(movies)'),
     ('Cortometraggi', 'collection:(short_films) AND mediatype:(movies)'),
     ('Serie TV d\'epoca', 'collection:(classic_tv) AND mediatype:(movies)'),
     ('Film d\'animazione', 'collection:(animationandcartoons) AND mediatype:(movies)'),
-    ('Arti marziali', 'mediatype:(movies) AND collection:(feature_films) AND subject:(martial arts OR kung fu)'),
-]
+    ('Avventura e azione', 'mediatype:(movies) AND collection:(feature_films) AND subject:(adventure OR action OR \"martial arts\")'),
+]]
 
 IA_SORTS = [('downloads desc', 'Più scaricati'), ('year desc', 'Più recenti'), ('titleSorter asc', 'Alfabetico'), ('avg_rating desc', 'Più votati')]
 

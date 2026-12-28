@@ -313,7 +313,7 @@ def ia_list(c=None, q=None, page='1', sort='downloads desc'):
     rows = int(float(s('page_size') or 40))
     query = q if q is not None else S.IA_COLLECTIONS[int(c)][1]
     if q is not None:
-        query = '(title:(%s) OR subject:(%s)) AND mediatype:(movies)' % (q, q)
+        query = '(title:(%s) OR subject:(%s)) AND mediatype:(movies)' % (q, q) + S.LIBERI
     try:
         docs, total = S.ia_search(query, page, rows, sort)
     except Exception:
