@@ -4,7 +4,7 @@ e scansiona periodicamente le fonti alla ricerca di nuovi canali e film."""
 import os, time
 import xbmc, xbmcaddon, xbmcgui, xbmcvfs
 
-from resources.lib import updater, scanner, net
+from resources.lib import updater, scanner, net, catalog
 
 CHECK_UPDATE_EVERY = 30 * 60      # controllo aggiornamenti ogni 30 minuti
 
@@ -42,6 +42,9 @@ def main():
     if mon.waitForAbort(15):
         return
     last_upd = 0
+    last_catalog = 0
+    last_request = 0
+    last_tv_check = 0
     while not mon.abortRequested():
         a = addon()
         now = time.time()
@@ -51,8 +54,33 @@ def main():
             new = updater.update_if_needed()
             if new:
                 notify('TV e Film Liberi aggiornato alla versione %s' % new)
-        # 2) scansione automatica delle fonti
-        if a.getSetting('scan_auto') != 'false':
+        # 2) richieste di aggiornamento a ogni apertura e scansione periodica
+        key = a.getSetting('tmdb_key').strip()
+        region = catalog.region_code(a.getSetting('region'))
+        try:
+            requested = os.path.getmtime(os.path.join(profile, 'catalog_refresh'))
+        except OSError:
+            requested = 0
+        try:
+            hours = max(1, float(a.getSetting('scan_hours') or 6))
+        except ValueError:
+            hours = 6
+        auto = a.getSetting('scan_auto') != 'false'
+        existing = catalog.read(profile, region)
+        due = auto and now - max(existing.get('time', 0), last_catalog) >= hours * 3600
+        if key and (requested > last_request or due):
+            last_request = requested
+            last_catalog = now
+            try:
+                result = catalog.scan(profile, key, region)
+                if result and auto and a.getSetting('scan_notify') != 'false':
+                    notify('Catalogo: %d film distinti, %d piattaforme con errori' %
+                           (len(result['movies']), result['failed']))
+            except Exception:
+                xbmc.log('[TVFilmLiberi] scansione catalogo non riuscita', xbmc.LOGWARNING)
+        # 3) scansione automatica delle fonti TV/Internet Archive
+        if auto and now - last_tv_check >= 300:
+            last_tv_check = now
             try:
                 hours = float(a.getSetting('scan_hours') or 6)
             except ValueError:
@@ -63,7 +91,7 @@ def main():
                     run_scan(a, profile)
                 except Exception as e:
                     xbmc.log('[TVFilmLiberi] scansione fallita: %s' % e, xbmc.LOGWARNING)
-        if mon.waitForAbort(300):
+        if mon.waitForAbort(5):
             break
 
 
