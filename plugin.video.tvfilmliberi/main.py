@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import xbmc, xbmcgui, xbmcplugin, xbmcaddon, xbmcvfs
 
-from resources.lib import net, m3u, sources as S, scanner, updater
+from resources.lib import net, m3u, sources as S, scanner, updater, catalog
 
 ADDON = xbmcaddon.Addon()
 NAME = ADDON.getAddonInfo('name')
@@ -95,7 +95,7 @@ def folder(label, action, thumb=None, plot='', ctx=None, **kw):
     th = thumb or ICON
     li.setArt({'thumb': th, 'icon': th, 'poster': th, 'fanart': FANART})
     if plot:
-        li.getVideoInfoTag().setPlot(plot)
+        li.setInfo('video', {'plot': plot})
     if ctx:
         li.addContextMenuItems(ctx)
     xbmcplugin.addDirectoryItem(HANDLE, url(action=action, **kw), li, True)
@@ -135,6 +135,8 @@ def ensure_latest():
 
 def root():
     ensure_latest()
+    if s('tmdb_key').strip():
+        catalog.request(PROFILE)
     rep = scanner.last_report(PROFILE)
     nov = scanner.novita(PROFILE)
     when = time.strftime('%d/%m %H:%M', time.localtime(rep['time'])) if rep else ''
@@ -456,11 +458,17 @@ def tmdb_key():
 def tmdb_menu():
     if not tmdb_key():
         return end()
+    catalog.request(PROFILE)
+    folder('[B]Ultime uscite su tutte le piattaforme[/B]', 'catalog_latest', icon('film'))
+    folder('Tutte le piattaforme italiane', 'catalog_providers', icon('discover'))
+    folder('Scansiona tutte le piattaforme ora', 'catalog_scan', icon('search'))
+    folder('Rapporto scansione piattaforme', 'catalog_report', icon('tools'))
+    info('Dati: TMDB / JustWatch · disponibilità per paese')
     for i, (label, _, _) in enumerate(S.TMDB_LISTS):
         folder(label, 'tmdb_list', icon('discover'), i=str(i))
     folder('Per genere', 'tmdb_genres', icon('discover'))
     folder('Cerca un film', 'tmdb_search', icon('search'), 'Trova un film e scopri dove vederlo legalmente in Italia.')
-    end()
+    end(cache=False)
 
 
 def tmdb_genres():
@@ -470,22 +478,36 @@ def tmdb_genres():
     end()
 
 
-def tmdb_list(i=None, genre=None, q=None, page='1'):
+def tmdb_list(i=None, genre=None, q=None, page='1', provider=None, latest=None):
     key = tmdb_key()
     if not key:
         return end()
+    region = catalog.region_code(s('region'))
     if q:
-        path, params = '/search/movie', {'query': q}
-    elif genre:
-        path, params = '/discover/movie', {'with_genres': genre, 'sort_by': 'popularity.desc'}
+        try:
+            movies, total, partial = catalog.search(key, q, region)
+        except Exception:
+            notify('Ricerca TMDB non riuscita: controlla rete e chiave API')
+            return end(cache=False)
+        info('%d risultati datati distinti%s' % (len(movies), ' (prime 5 pagine di %d risultati)' % total if partial else ''))
+        movie_items(movies)
+        return end('movies', cache=False)
+    elif provider or latest or genre:
+        path, params = '/discover/movie', catalog.recent_params(region, days=365 if genre else catalog.DAYS)
+        if provider:
+            params.update({'watch_region': region, 'with_watch_providers': provider,
+                           'with_watch_monetization_types': catalog.KINDS})
+        if genre:
+            params['with_genres'] = genre
     else:
         _, path, params = S.TMDB_LISTS[int(i)]
         params = dict(params)
         if 'watch_region' in params:
             params['watch_region'] = s('region') or 'IT'
     params['page'] = page
+    params['include_adult'] = 'false'
     try:
-        d = S.tmdb(path, key, params)
+        d = S.tmdb(path, key, params, ttl=0, strict=True)
     except Exception:
         notify('TMDB non risponde: controlla la chiave API')
         return end()
@@ -494,27 +516,111 @@ def tmdb_list(i=None, genre=None, q=None, page='1'):
         info('[B]Trovati %s film[/B]' % tot)
         if q:
             notify('Trovati %s film per "%s"' % (tot, q))
-    for m in d.get('results', []):
-        title = m.get('title') or m.get('original_title')
-        year = (m.get('release_date') or '')[:4]
-        poster = S.TMDB_IMG + 'w500' + m['poster_path'] if m.get('poster_path') else icon('film')
-        back = S.TMDB_IMG + 'w1280' + m['backdrop_path'] if m.get('backdrop_path') else FANART
-        li = xbmcgui.ListItem('%s%s' % (title, ' (%s)' % year if year else ''))
-        li.setArt({'thumb': poster, 'poster': poster, 'fanart': back, 'icon': poster})
-        tag = li.getVideoInfoTag()
-        tag.setTitle(title); tag.setOriginalTitle(m.get('original_title', '')); tag.setPlot(m.get('overview', ''))
-        tag.setMediaType('movie'); tag.setRating(float(m.get('vote_average') or 0)); tag.setVotes(int(m.get('vote_count') or 0))
-        if year:
-            tag.setYear(int(year))
-        xbmcplugin.addDirectoryItem(HANDLE, url(action='tmdb_movie', id=str(m['id'])), li, True)
+    movies = d.get('results', [])
+    if provider or latest or genre:
+        movies = catalog.unique_movies(movies)
+    movie_items(movies)
     p = int(page)
     if p < min(d.get('total_pages', 1), 500):
         kw = {'page': str(p + 1)}
-        if q: kw['q'] = q
+        if provider: kw['provider'] = provider
+        elif latest: kw['latest'] = latest
         elif genre: kw['genre'] = genre
         else: kw['i'] = i
         folder('[B]Pagina successiva (%d)[/B] →' % (p + 1), 'tmdb_list', icon('next'), **kw)
-    end('movies')
+    end('movies', cache=False)
+
+
+def movie_items(movies):
+    for m in movies:
+        title = m.get('title') or m.get('original_title') or 'Film'
+        dt = m.get('release_date') or ''
+        poster = S.TMDB_IMG + 'w500' + m['poster_path'] if m.get('poster_path') else icon('film')
+        back = S.TMDB_IMG + 'w1280' + m['backdrop_path'] if m.get('backdrop_path') else FANART
+        label = '%s (%s)' % (title, dt) if dt else title
+        li = xbmcgui.ListItem(label)
+        li.setArt({'thumb': poster, 'poster': poster, 'fanart': back, 'icon': poster})
+        genres = [GENRES_IT[g] for g in m.get('genre_ids', []) if g in GENRES_IT]
+        data = {'title': title, 'originaltitle': m.get('original_title', ''), 'plot': m.get('overview', ''),
+                'mediatype': 'movie', 'rating': float(m.get('vote_average') or 0), 'genre': genres}
+        if len(dt) >= 4 and dt[:4].isdigit():
+            data['year'] = int(dt[:4])
+        li.setInfo('video', data)
+        if m.get('id'):
+            xbmcplugin.addDirectoryItem(HANDLE, url(action='tmdb_movie', id=str(m['id'])), li, True)
+
+
+GENRES_IT = {28: 'Azione', 12: 'Avventura', 16: 'Animazione', 35: 'Commedia', 80: 'Crime',
+             99: 'Documentario', 18: 'Drammatico', 10751: 'Famiglia', 14: 'Fantasy',
+             36: 'Storia', 27: 'Horror', 10402: 'Musica', 9648: 'Mistero',
+             10749: 'Romantico', 878: 'Fantascienza', 10770: 'Film TV', 53: 'Thriller',
+             10752: 'Guerra', 37: 'Western'}
+
+
+def catalog_latest(page='1'):
+    region = catalog.region_code(s('region'))
+    rep = catalog.read(PROFILE, region)
+    if not rep:
+        info('Scansione non ancora disponibile: mostro le uscite TMDB')
+        return tmdb_list(latest='1', page=page)
+    rows = catalog.unique_movies(rep.get('movies', []))
+    info('%d film distinti · scansione %s · %d piattaforme con errori' %
+         (len(rows), time.strftime('%d/%m %H:%M', time.localtime(rep['time'])), rep.get('failed', 0)))
+    n = 40
+    p = max(1, int(page))
+    movie_items(rows[(p - 1)*n:p*n])
+    if p*n < len(rows):
+        folder('Pagina successiva →', 'catalog_latest', icon('next'), page=str(p+1))
+    end('movies', cache=False)
+
+
+def catalog_providers():
+    key = tmdb_key()
+    region = catalog.region_code(s('region'))
+    if not key:
+        return end(cache=False)
+    try:
+        prov = catalog.providers(key, region)
+        info('%d piattaforme indicizzate in %s · JustWatch' % (len(prov), region))
+    except Exception:
+        prov = catalog.read(PROFILE, region).get('providers', [])
+        info('Aggiornamento non riuscito: elenco locale precedente')
+    for p in prov:
+        logo = S.TMDB_IMG + 'w154' + p['logo_path'] if p.get('logo_path') else icon('discover')
+        folder(p['provider_name'], 'tmdb_list', logo, provider=str(p['provider_id']))
+    end(cache=False)
+
+
+def catalog_scan():
+    key = tmdb_key()
+    if not key:
+        return end(cache=False)
+    d = xbmcgui.DialogProgress()
+    d.create(NAME, 'Scansione piattaforme TMDB / JustWatch')
+    try:
+        rep = catalog.scan(PROFILE, key, s('region'), lambda p, t: (d.update(p, t), d.iscanceled())[1])
+        if rep:
+            notify('%d film distinti, %d piattaforme con errori' % (len(rep['movies']), rep['failed']))
+        else:
+            notify('Scansione annullata o già in esecuzione')
+    except Exception:
+        notify('Scansione non riuscita: verifica rete e chiave TMDB')
+    finally:
+        d.close()
+    return catalog_report()
+
+
+def catalog_report():
+    rep = catalog.read(PROFILE, s('region'))
+    if not rep:
+        info('Nessuna scansione completata')
+    else:
+        info('%d film distinti · %s · ultimi %d giorni' % (len(rep['movies']), time.strftime('%d/%m/%Y %H:%M', time.localtime(rep['time'])), rep['days']))
+        info('TMDB / JustWatch · massimo 2 pagine per piattaforma')
+        for r in rep['reports']:
+            label = '%s: %s (%d di %d record)' % (r['name'], 'OK' if r['ok'] else 'ERRORE/PARZIALE', r['loaded'], r['total'])
+            folder(label, 'tmdb_list', icon('discover'), provider=str(r['id']))
+    end(cache=False)
 
 
 def tmdb_search(q=None):
@@ -526,7 +632,13 @@ def tmdb_search(q=None):
 
 def tmdb_movie(id):
     key = tmdb_key()
-    m = S.tmdb('/movie/%s' % id, key, {'append_to_response': 'videos,watch/providers,credits', 'include_video_language': 'it,en'})
+    if not key:
+        return end(cache=False)
+    try:
+        m = S.tmdb('/movie/%s' % id, key, {'append_to_response': 'videos,watch/providers,credits', 'include_video_language': 'it,en'}, ttl=0, strict=True)
+    except Exception:
+        notify('Scheda film o disponibilità non verificabile al momento')
+        return end(cache=False)
     title = m.get('title', '')
     year = (m.get('release_date') or '')[:4]
     poster = S.TMDB_IMG + 'w500' + m['poster_path'] if m.get('poster_path') else icon('film')
@@ -539,7 +651,7 @@ def tmdb_movie(id):
     def add(label, action, th=None, playable=False, **kw):
         li = xbmcgui.ListItem(label)
         li.setArt({'thumb': th or poster, 'poster': poster, 'fanart': back, 'icon': th or poster})
-        tag = li.getVideoInfoTag(); tag.setTitle(title); tag.setPlot(info)
+        li.setInfo('video', {'title': title, 'plot': info, 'mediatype': 'movie'})
         if playable:
             li.setProperty('IsPlayable', 'true')
         xbmcplugin.addDirectoryItem(HANDLE, url(action=action, **kw), li, not playable)
@@ -555,11 +667,13 @@ def tmdb_movie(id):
     pr = m.get('watch/providers', {}).get('results', {}).get(region, {})
     kinds = [('free', 'Gratis'), ('ads', 'Gratis con pubblicità'), ('flatrate', 'In abbonamento'), ('rent', 'Noleggio'), ('buy', 'Acquisto')]
     found = False
+    add('Fonti disponibilità: TMDB / JustWatch', 'noop')
+    add('HD/4K: qualità da verificare sul servizio ufficiale', 'noop')
     for k, label in kinds:
         for p in pr.get(k, []):
             found = True
             logo = S.TMDB_IMG + 'w154' + p['logo_path'] if p.get('logo_path') else None
-            add('[COLOR FF6CC4D8]%s:[/COLOR] %s' % (label, p['provider_name']), 'noop', logo, link=pr.get('link', ''))
+            add('[COLOR FF6CC4D8]%s:[/COLOR] %s' % (label, p['provider_name']), 'provider_info', logo, link=pr.get('link', ''))
     if not found:
         add('[COLOR FF8B9A99]Nessuna piattaforma italiana disponibile al momento[/COLOR]', 'noop')
 
@@ -568,6 +682,11 @@ def tmdb_movie(id):
     # Film simili
     add('Film simili', 'tmdb_similar', icon('discover'), id=id)
     end('videos', cache=False)
+
+
+def provider_info(link=''):
+    xbmcgui.Dialog().ok(NAME, 'Disponibilità indicata da JustWatch tramite TMDB. Apri il servizio ufficiale o visita la pagina delle offerte dal browser:\n' + link)
+    end(cache=False)
 
 
 def tmdb_similar(id, page='1'):
@@ -638,6 +757,8 @@ def news_menu():
         folder('Nuovi film  [COLOR FF5CC28A](%s)[/COLOR]' % scanner.fmt(len(nov.get('films', []))), 'news_films', icon('film'),
                'Film aggiunti alle raccolte gratuite di Internet Archive dall\'ultima scansione.')
         folder('Rapporto dettagliato per fonte', 'scan_report', icon('tools'))
+    folder('Scansiona tutte le piattaforme film', 'catalog_scan', icon('discover'))
+    folder('Rapporto piattaforme film', 'catalog_report', icon('tools'))
     folder('Versione installata: %s' % ADDON.getAddonInfo('version'), 'check_update', icon('tools'), 'Seleziona per controllare subito se c\'è un aggiornamento.')
     end(cache=False)
 
@@ -703,8 +824,7 @@ def search_all():
         return end()
     folder('Canali TV con "%s"' % q, 'tv_search', icon('tv'), q=q)
     folder('Film gratuiti con "%s" (Internet Archive)' % q, 'ia_list', icon('film'), q=q)
-    if s('tmdb_key'):
-        folder('Dove vedere "%s" (TMDB)' % q, 'tmdb_search', icon('discover'), q=q)
+    folder('Dove vedere "%s" (TMDB)' % q, 'tmdb_search', icon('discover'), q=q)
     end(cache=False)
 
 
@@ -773,7 +893,9 @@ def router():
         'tv_check': tv_check, 'play_ch': play_ch, 'tv_italia_kids': tv_italia_kids,
         'ia_menu': ia_menu, 'ia_list': ia_list, 'ia_search': ia_search, 'ia_play': ia_play, 'ia_choose': ia_choose,
         'tmdb_menu': tmdb_menu, 'tmdb_list': tmdb_list, 'tmdb_genres': tmdb_genres, 'tmdb_search': tmdb_search,
-        'tmdb_movie': tmdb_movie, 'tmdb_similar': tmdb_similar,
+        'tmdb_movie': tmdb_movie, 'tmdb_similar': tmdb_similar, 'provider_info': provider_info,
+        'catalog_latest': catalog_latest, 'catalog_providers': catalog_providers,
+        'catalog_scan': catalog_scan, 'catalog_report': catalog_report,
         'anime_menu': anime_menu, 'yt_channel': yt_channel, 'yt_play': yt_play,
         'search_all': search_all, 'fav_add': fav_add, 'fav_del': fav_del, 'fav_list': fav_list,
         'tools_menu': tools_menu, 'about': about,

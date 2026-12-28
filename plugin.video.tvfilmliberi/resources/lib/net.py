@@ -20,7 +20,7 @@ def _cache_file(url):
     return os.path.join(_cache_dir, hashlib.md5(url.encode('utf-8')).hexdigest() + '.cache')
 
 
-def fetch(url, ttl=3600, params=None, headers=None, timeout=20):
+def fetch(url, ttl=3600, params=None, headers=None, timeout=20, stale=True):
     """Restituisce il testo della risposta. ttl in secondi (0 = nessuna cache)."""
     if params:
         url = url + ('&' if '?' in url else '?') + urlencode(params)
@@ -39,7 +39,7 @@ def fetch(url, ttl=3600, params=None, headers=None, timeout=20):
         text = data.decode('utf-8', 'replace')
     except Exception:
         # In caso di errore usa la copia in cache anche se scaduta
-        if cf and os.path.exists(cf):
+        if stale and cf and os.path.exists(cf):
             with open(cf, 'r', encoding='utf-8') as f:
                 return f.read()
         raise
@@ -49,8 +49,8 @@ def fetch(url, ttl=3600, params=None, headers=None, timeout=20):
     return text
 
 
-def fetch_json(url, ttl=3600, params=None, headers=None):
-    return json.loads(fetch(url, ttl, params, headers))
+def fetch_json(url, ttl=3600, params=None, headers=None, stale=True):
+    return json.loads(fetch(url, ttl, params, headers, stale=stale))
 
 
 def is_alive(url, headers=None, timeout=6):

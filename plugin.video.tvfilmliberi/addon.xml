@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.tvfilmliberi" name="TV e Film Liberi" version="1.1.0" provider-name="TV e Film Liberi">
+<addon id="plugin.video.tvfilmliberi" name="TV e Film Liberi" version="1.2.0" provider-name="TV e Film Liberi">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
   </requires>
@@ -19,6 +19,6 @@
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>1.1.0 - Aggiornamento automatico immediato, scansione delle fonti con conteggio di canali e film nuovi, sezione Novità, numero di risultati nelle ricerche</news>
+    <news>1.2.0 - Catalogo dinamico, scansione tutte le piattaforme TMDB/JustWatch per paese, uscite recenti, deduplicazione, rapporto errori, ricerca aggiornata e generi italiani</news>
   </extension>
 </addon>
