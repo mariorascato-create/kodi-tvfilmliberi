@@ -17,4 +17,10 @@
     <setting id="ia_quality" type="enum" label="Qualità preferita Internet Archive" values="Migliore disponibile|Leggera (512 kb)" default="0"/>
     <setting id="page_size" type="slider" label="Film per pagina" default="40" range="20,10,100" option="int"/>
   </category>
+  <category label="Aggiornamenti e scansione">
+    <setting id="auto_update" type="bool" label="Aggiorna l'addon in automatico appena esce una nuova versione" default="true"/>
+    <setting id="scan_auto" type="bool" label="Scansiona le fonti in automatico" default="true"/>
+    <setting id="scan_hours" type="slider" label="Scansiona ogni (ore)" default="6" range="1,1,24" option="int"/>
+    <setting id="scan_notify" type="bool" label="Mostra il risultato della scansione" default="true"/>
+  </category>
 </settings>

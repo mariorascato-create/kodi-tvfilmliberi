@@ -14,8 +14,10 @@ def parse(text, source=''):
         if not line:
             continue
         if line.startswith('#EXTINF'):
-            head, _, name = line.partition(',')
-            attrs = dict(_ATTR.findall(head))
+            attrs = dict(_ATTR.findall(line))
+            # il nome è dopo la virgola che segue gli attributi (che possono contenere virgole)
+            rest = re.sub(r'[\w-]+="[^"]*"', '', line)
+            name = rest.partition(',')[2]
             cur = {
                 'name': name.strip() or attrs.get('tvg-name', 'Canale'),
                 'logo': attrs.get('tvg-logo', ''),

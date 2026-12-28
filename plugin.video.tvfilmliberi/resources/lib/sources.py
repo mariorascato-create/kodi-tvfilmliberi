@@ -114,6 +114,10 @@ LIBERI = (' AND licenseurl:(*publicdomain* OR *creativecommons*)'
           ' AND NOT title:(y2mate OR nude OR stag OR fetish OR erotic OR porn OR xxx OR sex)'
           ' AND NOT subject:(nudity OR erotic OR adult OR porn OR sexploitation OR stag)')
 
+# la ricerca libera resta dentro le raccolte curate di film di pubblico dominio
+IA_SCOPE = (' AND collection:(feature_films OR film_noir OR SciFi_Horror OR silent_films OR classic_cartoons'
+            ' OR prelinger OR short_films OR classic_tv OR animationandcartoons)')
+
 # (titolo, query)
 IA_COLLECTIONS = [(t, q + LIBERI) for t, q in [
     ('I più visti', 'collection:(feature_films) AND mediatype:(movies) AND year:[1890 TO 1977]'),
@@ -210,3 +214,22 @@ TMDB_LISTS = [
     ('Su Disney+', '/discover/movie', {'watch_region': 'IT', 'with_watch_providers': '337', 'sort_by': 'popularity.desc'}),
     ('Su RaiPlay', '/discover/movie', {'watch_region': 'IT', 'with_watch_providers': '222', 'sort_by': 'popularity.desc'}),
 ]
+
+
+def ia_count(query):
+    """Numero totale di film in una raccolta (senza scaricare l'elenco)."""
+    from urllib.parse import urlencode
+    d = net.fetch_json(IA_SEARCH + '?' + urlencode([('q', query), ('rows', 0), ('output', 'json')]), ttl=0)
+    return [], d.get('response', {}).get('numFound', 0)
+
+
+def ia_recent(query, since_iso, rows=60):
+    """Film aggiunti dopo since_iso (formato 2026-12-28T00:00:00Z)."""
+    from urllib.parse import urlencode
+    q = '(%s) AND addeddate:[%s TO null]' % (query, since_iso)
+    params = [('q', q), ('rows', rows), ('output', 'json'), ('sort[]', 'addeddate desc')]
+    for f in ('identifier', 'title', 'year', 'description', 'addeddate', 'avg_rating'):
+        params.append(('fl[]', f))
+    d = net.fetch_json(IA_SEARCH + '?' + urlencode(params), ttl=0)
+    r = d.get('response', {})
+    return r.get('docs', []), r.get('numFound', 0)

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import xbmc, xbmcgui, xbmcplugin, xbmcaddon, xbmcvfs
 
-from resources.lib import net, m3u, sources as S
+from resources.lib import net, m3u, sources as S, scanner, updater
 
 ADDON = xbmcaddon.Addon()
 NAME = ADDON.getAddonInfo('name')
@@ -53,6 +53,16 @@ def cfg():
 
 def url(**kw):
     return BASE + '?' + urlencode(kw)
+
+
+def info(label):
+    li = xbmcgui.ListItem('[COLOR FF5CC28A]%s[/COLOR]' % label)
+    li.setArt({'icon': icon('search'), 'thumb': icon('search')})
+    xbmcplugin.addDirectoryItem(HANDLE, url(action='noop'), li, False)
+
+
+def noop():
+    pass
 
 
 def notify(msg, t=4000):
@@ -105,7 +115,35 @@ def fav_ctx(label, action, thumb, folder_=False, **kw):
 
 
 # ============================================================ menu principale
+def ensure_latest():
+    """Prima di mostrare il menu controlla che sia installata l'ultima versione."""
+    if s('auto_update') == 'false':
+        return
+    stamp = os.path.join(PROFILE, 'ultimo_controllo')
+    try:
+        if time.time() - os.path.getmtime(stamp) < 120:
+            return
+    except OSError:
+        pass
+    save_json(stamp, time.time())
+    new = updater.update_if_needed()
+    if new:
+        notify('Aggiornato alla versione %s' % new)
+        xbmc.sleep(800)
+        xbmc.executebuiltin('Container.Refresh')
+
+
 def root():
+    ensure_latest()
+    rep = scanner.last_report(PROFILE)
+    nov = scanner.novita(PROFILE)
+    when = time.strftime('%d/%m %H:%M', time.localtime(rep['time'])) if rep else ''
+    head = '[COLOR FF5CC28A][B]Novità e scansione[/B][/COLOR]'
+    if rep:
+        head += '  [COLOR FF8B9A99]%s · %s[/COLOR]' % (scanner.summary(rep), when)
+    else:
+        head += '  [COLOR FF8B9A99]avvia la prima scansione[/COLOR]'
+    folder(head, 'news_menu', icon('search'), 'Scansiona tutte le fonti e mostra quanti canali e film sono disponibili e quali sono nuovi.\n\nVersione addon: %s' % ADDON.getAddonInfo('version'))
     folder('[B]TV in diretta[/B]', 'tv_menu', icon('tv'), 'Canali gratuiti italiani e di tutto il mondo da più elenchi pubblici.')
     folder('[B]Film gratuiti[/B]', 'ia_menu', icon('film'), 'Migliaia di film completi, gratuiti e di pubblico dominio da Internet Archive.')
     folder('[B]Scopri film[/B]', 'tmdb_menu', icon('discover'), 'Novità, classifiche e piattaforme italiane dove vedere ogni film legalmente (TMDB).')
@@ -249,8 +287,12 @@ def tv_search(q=None):
         return end()
     ql = q.lower()
     dp = xbmcgui.DialogProgress(); dp.create(NAME, 'Cerco "%s" in tutti gli elenchi…' % q)
-    chans = [ch for ch in all_channels() if ql in ch['name'].lower()]
+    import re
+    rx = re.compile(r'(^|[^a-z0-9])' + re.escape(ql))
+    chans = [ch for ch in all_channels() if rx.search(ch['name'].lower())]
     dp.close()
+    notify('Trovati %s canali per "%s"' % (scanner.fmt(len(chans)), q))
+    info('[B]Trovati %s canali per "%s"[/B]' % (scanner.fmt(len(chans)), q))
     list_channels(chans)
 
 
@@ -308,21 +350,7 @@ def ia_menu():
     end()
 
 
-def ia_list(c=None, q=None, page='1', sort='downloads desc'):
-    page = int(page)
-    rows = int(float(s('page_size') or 40))
-    query = q if q is not None else S.IA_COLLECTIONS[int(c)][1]
-    if q is not None:
-        query = '(title:(%s) OR subject:(%s)) AND mediatype:(movies)' % (q, q) + S.LIBERI
-    try:
-        docs, total = S.ia_search(query, page, rows, sort)
-    except Exception:
-        notify('Internet Archive non risponde, riprova')
-        return end()
-    if page == 1 and q is None:
-        for key, label in S.IA_SORTS:
-            if key != sort:
-                folder('[COLOR FF6CC4D8]Ordina: %s[/COLOR]' % label, 'ia_list', icon('tools'), c=c, sort=key)
+def _ia_items(docs):
     items = []
     for d in docs:
         ident = d['identifier']
@@ -354,6 +382,28 @@ def ia_list(c=None, q=None, page='1', sort='downloads desc'):
                                 ('Scegli il file da riprodurre', 'RunPlugin(%s)' % url(action='ia_choose', ident=ident))])
         items.append((url(action='ia_play', ident=ident), li, False))
     xbmcplugin.addDirectoryItems(HANDLE, items, len(items))
+
+
+def ia_list(c=None, q=None, page='1', sort='downloads desc'):
+    page = int(page)
+    rows = int(float(s('page_size') or 40))
+    query = q if q is not None else S.IA_COLLECTIONS[int(c)][1]
+    if q is not None:
+        query = '(title:(%s) OR subject:(%s)) AND mediatype:(movies)' % (q, q) + S.IA_SCOPE + S.LIBERI
+    try:
+        docs, total = S.ia_search(query, page, rows, sort)
+    except Exception:
+        notify('Internet Archive non risponde, riprova')
+        return end()
+    if page == 1 and q is None:
+        for key, label in S.IA_SORTS:
+            if key != sort:
+                folder('[COLOR FF6CC4D8]Ordina: %s[/COLOR]' % label, 'ia_list', icon('tools'), c=c, sort=key)
+    if page == 1:
+        info('[B]Trovati %s film[/B]' % scanner.fmt(total))
+        if q is not None:
+            notify('Trovati %s film per "%s"' % (scanner.fmt(total), q))
+    _ia_items(docs)
     if page * rows < total:
         kw = {'page': str(page + 1), 'sort': sort}
         if q is not None:
@@ -439,6 +489,11 @@ def tmdb_list(i=None, genre=None, q=None, page='1'):
     except Exception:
         notify('TMDB non risponde: controlla la chiave API')
         return end()
+    if page == '1':
+        tot = scanner.fmt(d.get('total_results', 0))
+        info('[B]Trovati %s film[/B]' % tot)
+        if q:
+            notify('Trovati %s film per "%s"' % (tot, q))
     for m in d.get('results', []):
         title = m.get('title') or m.get('original_title')
         year = (m.get('release_date') or '')[:4]
@@ -570,6 +625,77 @@ def yt_play(vid):
     xbmcplugin.setResolvedUrl(HANDLE, True, li)
 
 
+# ============================================================ novità e scansione
+def news_menu():
+    rep = scanner.last_report(PROFILE)
+    nov = scanner.novita(PROFILE)
+    folder('[COLOR FF6CC4D8][B]Avvia una nuova scansione ora[/B][/COLOR]', 'scan_now', icon('search'), 'Controlla tutte le fonti TV e film e conta le novità.')
+    if rep:
+        when = time.strftime('%d/%m/%Y alle %H:%M', time.localtime(rep['time']))
+        folder('Ultima scansione: %s  [COLOR FF8B9A99](%ss)[/COLOR]' % (when, rep.get('duration', '?')), 'scan_report', icon('tools'), scanner.summary(rep))
+        folder('Nuovi canali TV  [COLOR FF5CC28A](%s)[/COLOR]' % scanner.fmt(len(nov.get('channels', []))), 'news_channels', icon('tv'),
+               'Canali comparsi negli elenchi rispetto alla scansione precedente.' if not rep.get('first') else 'Dalla prossima scansione qui compariranno i canali nuovi.')
+        folder('Nuovi film  [COLOR FF5CC28A](%s)[/COLOR]' % scanner.fmt(len(nov.get('films', []))), 'news_films', icon('film'),
+               'Film aggiunti alle raccolte gratuite di Internet Archive dall\'ultima scansione.')
+        folder('Rapporto dettagliato per fonte', 'scan_report', icon('tools'))
+    folder('Versione installata: %s' % ADDON.getAddonInfo('version'), 'check_update', icon('tools'), 'Seleziona per controllare subito se c\'è un aggiornamento.')
+    end(cache=False)
+
+
+def scan_now():
+    dp = xbmcgui.DialogProgress()
+    dp.create(NAME, 'Avvio scansione…')
+
+    def prog(p, t):
+        dp.update(p, t)
+        return dp.iscanceled()
+    try:
+        r = scanner.scan(PROFILE, cfg(), [s('m3u_%d' % i) for i in (1, 2, 3)], prog)
+    finally:
+        dp.close()
+    if not r:
+        return notify('Scansione annullata')
+    xbmcgui.Dialog().ok(NAME, '[B]Scansione completata[/B]\n%s\n\nDurata: %ss' % (scanner.summary(r), r['duration']))
+    xbmc.executebuiltin('Container.Refresh')
+
+
+def scan_report():
+    r = scanner.last_report(PROFILE)
+    if not r:
+        return notify('Nessuna scansione eseguita')
+    f = scanner.fmt
+    lines = ['[B]%s[/B]' % scanner.summary(r), '', '[B]FONTI TV[/B]']
+    for x in r['tv_sources']:
+        lines.append('%s %s: %s canali%s' % ('●' if x['ok'] else '✕', x['name'], f(x['count']), '' if r.get('first') else ' · %s nuovi' % f(x['new'])))
+    lines += ['', 'Canali distinti in totale: %s' % f(r['tv_distinct']), '', '[B]FILM GRATUITI (Internet Archive)[/B]']
+    for x in r['ia_sources']:
+        lines.append('%s %s: %s film · %s nuovi' % ('●' if x['ok'] else '✕', x['name'], f(x['count']), f(x['new'])))
+    lines += ['', 'Novità dal %s' % r['ia_since'].replace('T', ' ').replace('Z', ' UTC')]
+    xbmcgui.Dialog().textviewer('%s - rapporto scansione' % NAME, '\n'.join(lines))
+
+
+def news_channels():
+    list_channels(scanner.novita(PROFILE).get('channels', []))
+
+
+def news_films():
+    films = scanner.novita(PROFILE).get('films', [])
+    _ia_items(films)
+    end('movies', cache=False)
+
+
+def check_update():
+    lv, rv = updater.check()
+    if rv is None:
+        return notify('Impossibile contattare GitHub')
+    if updater.vtuple(rv) > updater.vtuple(lv):
+        updater.update_if_needed()
+        xbmcgui.Dialog().ok(NAME, 'Aggiornato dalla versione %s alla %s.' % (lv, rv))
+        xbmc.executebuiltin('Container.Refresh')
+    else:
+        notify('Hai già l\'ultima versione (%s)' % lv)
+
+
 # ============================================================ ricerca globale
 def search_all():
     q = xbmcgui.Dialog().input('Cosa cerchi? (canale o film)')
@@ -615,6 +741,8 @@ def fav_list():
 
 # ============================================================ strumenti
 def tools_menu():
+    folder('Scansiona tutte le fonti ora', 'scan_now', icon('search'))
+    folder('Controlla aggiornamenti dell\'addon', 'check_update', icon('tools'))
     folder('Verifica canali italiani funzionanti', 'tv_check', icon('tools'))
     folder('Aggiorna tutti gli elenchi (svuota cache)', 'clear', icon('tools'))
     folder('Impostazioni', 'settings', icon('tools'))
@@ -649,6 +777,8 @@ def router():
         'anime_menu': anime_menu, 'yt_channel': yt_channel, 'yt_play': yt_play,
         'search_all': search_all, 'fav_add': fav_add, 'fav_del': fav_del, 'fav_list': fav_list,
         'tools_menu': tools_menu, 'about': about,
+        'news_menu': news_menu, 'scan_now': scan_now, 'scan_report': scan_report, 'news_channels': news_channels,
+        'news_films': news_films, 'noop': noop, 'check_update': check_update,
         'clear': lambda: notify('Cache svuotata: %d elenchi saranno riscaricati' % net.clear_cache()),
         'settings': lambda: ADDON.openSettings(),
         'noop': lambda **k: None,
