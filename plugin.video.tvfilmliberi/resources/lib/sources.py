@@ -189,7 +189,7 @@ TMDB = 'https://api.themoviedb.org/3'
 TMDB_IMG = 'https://image.tmdb.org/t/p/'
 
 
-def tmdb(path, key, params=None, ttl=6 * 3600):
+def tmdb(path, key, params=None, ttl=6 * 3600, strict=False):
     p = {'language': 'it-IT'}
     p.update(params or {})
     headers = None
@@ -197,7 +197,7 @@ def tmdb(path, key, params=None, ttl=6 * 3600):
         headers = {'Authorization': 'Bearer ' + key}
     else:
         p['api_key'] = key
-    return net.fetch_json(TMDB + path, ttl=ttl, params=p, headers=headers)
+    return net.fetch_json(TMDB + path, ttl=ttl, params=p, headers=headers, stale=not strict)
 
 
 TMDB_LISTS = [
