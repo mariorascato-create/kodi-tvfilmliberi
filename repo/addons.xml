@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addons>
+<addon id="plugin.video.tvfilmliberi" name="TV e Film Liberi" version="1.0.0" provider-name="TV e Film Liberi">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+  </requires>
+  <extension point="xbmc.python.pluginsource" library="main.py">
+    <provides>video</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="it_IT">Canali TV gratuiti in diretta e film legali da vedere</summary>
+    <summary lang="en_GB">Free live TV channels and legal free movies</summary>
+    <description lang="it_IT">Raccoglie i canali TV trasmessi gratuitamente in streaming (Rai, Mediaset, La7, canali locali e di tutto il mondo) da più elenchi pubblici, con verifica dei canali funzionanti, preferiti e ricerca. Include migliaia di film gratuiti e di pubblico dominio da Internet Archive e un catalogo per scoprire film, con trailer e piattaforme italiane dove vederli legalmente (TMDB).</description>
+    <disclaimer lang="it_IT">L'addon non ospita alcun contenuto: riproduce solo flussi pubblici gratuiti e opere di pubblico dominio. Alcuni canali sono visibili solo dall'Italia.</disclaimer>
+    <platform>all</platform>
+    <license>MIT</license>
+    <language>it</language>
+    <assets>
+      <icon>icon.png</icon>
+      <fanart>fanart.jpg</fanart>
+    </assets>
+    <news>1.0.0 - Prima versione</news>
+  </extension>
+</addon>
+<addon id="repository.tvfilmliberi" name="Repository TV e Film Liberi" version="1.0.0" provider-name="mariorascato-create">
+  <extension point="xbmc.addon.repository" name="Repository TV e Film Liberi">
+    <dir>
+      <info compressed="false">https://mariorascato-create.github.io/kodi-tvfilmliberi/repo/addons.xml</info>
+      <checksum>https://mariorascato-create.github.io/kodi-tvfilmliberi/repo/addons.xml.md5</checksum>
+      <datadir zip="true">https://mariorascato-create.github.io/kodi-tvfilmliberi/repo/</datadir>
+    </dir>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="it_IT">Repository per l'addon TV e Film Liberi</summary>
+    <description lang="it_IT">Installa e aggiorna automaticamente TV e Film Liberi.</description>
+    <platform>all</platform>
+    <assets><icon>icon.png</icon><fanart>fanart.jpg</fanart></assets>
+  </extension>
+</addon>
+</addons>

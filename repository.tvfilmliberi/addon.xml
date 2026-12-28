@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="repository.tvfilmliberi" name="Repository TV e Film Liberi" version="1.0.0" provider-name="mariorascato-create">
+  <extension point="xbmc.addon.repository" name="Repository TV e Film Liberi">
+    <dir>
+      <info compressed="false">https://mariorascato-create.github.io/kodi-tvfilmliberi/repo/addons.xml</info>
+      <checksum>https://mariorascato-create.github.io/kodi-tvfilmliberi/repo/addons.xml.md5</checksum>
+      <datadir zip="true">https://mariorascato-create.github.io/kodi-tvfilmliberi/repo/</datadir>
+    </dir>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="it_IT">Repository per l'addon TV e Film Liberi</summary>
+    <description lang="it_IT">Installa e aggiorna automaticamente TV e Film Liberi.</description>
+    <platform>all</platform>
+    <assets><icon>icon.png</icon><fanart>fanart.jpg</fanart></assets>
+  </extension>
+</addon>

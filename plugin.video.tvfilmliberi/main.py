@@ -1,0 +1,663 @@
+# -*- coding: utf-8 -*-
+"""TV e Film Liberi - addon Kodi per canali TV gratuiti e film legali."""
+import sys, os, json, time
+from urllib.parse import urlencode, parse_qsl
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+import xbmc, xbmcgui, xbmcplugin, xbmcaddon, xbmcvfs
+
+from resources.lib import net, m3u, sources as S
+
+ADDON = xbmcaddon.Addon()
+NAME = ADDON.getAddonInfo('name')
+PATH = ADDON.getAddonInfo('path')
+PROFILE = xbmcvfs.translatePath(ADDON.getAddonInfo('profile'))
+ICON = os.path.join(PATH, 'icon.png')
+FANART = os.path.join(PATH, 'fanart.jpg')
+MEDIA = os.path.join(PATH, 'resources', 'media')
+BASE = sys.argv[0]
+HANDLE = int(sys.argv[1]) if len(sys.argv) > 1 else -1
+ARGS = dict(parse_qsl(sys.argv[2][1:])) if len(sys.argv) > 2 and sys.argv[2] else {}
+
+net.set_cache_dir(os.path.join(PROFILE, 'cache'))
+FAV_FILE = os.path.join(PROFILE, 'preferiti.json')
+ALIVE_FILE = os.path.join(PROFILE, 'canali_verificati.json')
+
+# Canali YouTube ufficiali che pubblicano anime e cartoni gratis e legalmente
+ANIME_YT = [
+    ('Yamato Animation', 'UCGnfdmnKSsoxXmRsycmHj0g', 'Episodi completi di anime classici in italiano'),
+    ('DYNIT Channel', 'UCQANEcuCCpkx3zBgRnUiO4g', 'Anime ufficiali, anteprime ed episodi'),
+    ('Rai Kids', 'UCsxulxCRs_jMm-3TpnbsbNQ', 'Cartoni animati della Rai'),
+    ('Gundam Channel', 'UCejtUitnpnf8Be-v5NuDSLw', 'Serie Gundam complete, sottotitoli multilingua'),
+    ('Muse Asia', 'UCGbshtvS9t-8CW11W7TooQg', 'Anime ufficiali con sottotitoli'),
+    ('Toei Animation', 'UCQYYekTKCb1y12sas08T6gQ', 'Canale ufficiale Toei'),
+]
+
+
+# ============================================================ utilità
+def s(id_):
+    return ADDON.getSetting(id_)
+
+
+def sb(id_):
+    return ADDON.getSetting(id_) == 'true'
+
+
+def cfg():
+    try:
+        ttl = int(float(s('cache_hours') or 6)) * 3600
+    except ValueError:
+        ttl = 6 * 3600
+    return {'iptvorg': sb('src_iptvorg'), 'freetv': sb('src_freetv'), 'ttl': ttl}
+
+
+def url(**kw):
+    return BASE + '?' + urlencode(kw)
+
+
+def notify(msg, t=4000):
+    xbmcgui.Dialog().notification(NAME, msg, ICON, t)
+
+
+def load_json(path, default):
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def save_json(path, data):
+    d = os.path.dirname(path)
+    if not os.path.isdir(d):
+        os.makedirs(d)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False)
+
+
+def icon(name):
+    p = os.path.join(MEDIA, name + '.png')
+    return p if os.path.exists(p) else ICON
+
+
+def folder(label, action, thumb=None, plot='', ctx=None, **kw):
+    li = xbmcgui.ListItem(label)
+    th = thumb or ICON
+    li.setArt({'thumb': th, 'icon': th, 'poster': th, 'fanart': FANART})
+    if plot:
+        li.getVideoInfoTag().setPlot(plot)
+    if ctx:
+        li.addContextMenuItems(ctx)
+    xbmcplugin.addDirectoryItem(HANDLE, url(action=action, **kw), li, True)
+
+
+def end(content='', sort=False, cache=True):
+    if content:
+        xbmcplugin.setContent(HANDLE, content)
+    if sort:
+        xbmcplugin.addSortMethod(HANDLE, xbmcplugin.SORT_METHOD_LABEL)
+    xbmcplugin.endOfDirectory(HANDLE, cacheToDisc=cache)
+
+
+def fav_ctx(label, action, thumb, folder_=False, **kw):
+    item = {'label': label, 'url': url(action=action, **kw), 'thumb': thumb or '', 'folder': folder_}
+    return ('Aggiungi ai preferiti', 'RunPlugin(%s)' % url(action='fav_add', item=json.dumps(item)))
+
+
+# ============================================================ menu principale
+def root():
+    folder('[B]TV in diretta[/B]', 'tv_menu', icon('tv'), 'Canali gratuiti italiani e di tutto il mondo da più elenchi pubblici.')
+    folder('[B]Film gratuiti[/B]', 'ia_menu', icon('film'), 'Migliaia di film completi, gratuiti e di pubblico dominio da Internet Archive.')
+    folder('[B]Scopri film[/B]', 'tmdb_menu', icon('discover'), 'Novità, classifiche e piattaforme italiane dove vedere ogni film legalmente (TMDB).')
+    folder('[B]Anime e cartoni[/B]', 'anime_menu', icon('anime'), 'Anime e cartoni dai canali ufficiali gratuiti e dai canali TV per ragazzi.')
+    folder('Cerca ovunque', 'search_all', icon('search'), 'Cerca un canale TV o un film in tutte le fonti.')
+    folder('Preferiti', 'fav_list', icon('fav'))
+    folder('Strumenti', 'tools_menu', icon('tools'), 'Verifica canali, svuota la cache, impostazioni.')
+    end(cache=False)
+
+
+# ============================================================ TV
+def tv_menu():
+    folder('TV Italia - tutti i canali', 'tv_italia', icon('it'), 'Rai, Mediaset, La7, canali tematici e locali.')
+    folder('TV Italia per genere', 'tv_italia_groups', icon('it'))
+    folder('Canali per categoria (mondo)', 'tv_categories', icon('tv'))
+    folder('Canali per paese', 'tv_countries', icon('world'))
+    folder('Free-TV: canali gratuiti per paese', 'tv_freetv', icon('world'))
+    if any(s('m3u_%d' % i) for i in (1, 2, 3)):
+        folder('Le mie liste M3U', 'tv_custom', icon('tv'))
+    folder('Cerca canale', 'tv_search', icon('search'))
+    folder('Verifica canali italiani funzionanti', 'tv_check', icon('tools'), 'Controlla uno per uno i canali e segna quelli che trasmettono ora.')
+    end()
+
+
+def _filter(chans):
+    if sb('hide_geo'):
+        chans = [c for c in chans if not c.get('geo')]
+    alive = load_json(ALIVE_FILE, {}).get('ok')
+    if sb('only_working') and alive:
+        ok = set(alive)
+        chans = [c for c in chans if c['url'] in ok or any(a in ok for a in c.get('alts', []))]
+    return chans
+
+
+def list_channels(chans, sort=True):
+    alive = set(load_json(ALIVE_FILE, {}).get('ok', []))
+    chans = _filter(chans)
+    if sort:
+        chans = sorted(chans, key=lambda c: c['name'].lower())
+    items = []
+    for c in chans:
+        mark = '[COLOR FF5CC28A]●[/COLOR] ' if c['url'] in alive else ''
+        geo = ' [COLOR FF8B9A99](solo Italia)[/COLOR]' if c.get('geo') else ''
+        li = xbmcgui.ListItem(mark + c['name'] + geo)
+        logo = c.get('logo') or icon('tv')
+        li.setArt({'thumb': logo, 'icon': logo, 'poster': logo, 'fanart': FANART})
+        tag = li.getVideoInfoTag()
+        tag.setTitle(c['name'])
+        tag.setGenres([c.get('group', '')])
+        tag.setPlot('%s\nFonte: %s%s' % (c.get('group', ''), c.get('source', ''), '\nCollegamenti di riserva: %d' % len(c['alts']) if c.get('alts') else ''))
+        tag.setMediaType('video')
+        li.setProperty('IsPlayable', 'true')
+        play = dict(action='play_ch', u=c['url'], n=c['name'], l=c.get('logo', ''), h=json.dumps(c.get('headers') or {}), a=json.dumps(c.get('alts', [])[:4]))
+        li.addContextMenuItems([fav_ctx(c['name'], **dict(play, thumb=c.get('logo', '')))])
+        items.append((url(**play), li, False))
+    xbmcplugin.addDirectoryItems(HANDLE, items, len(items))
+    if not items:
+        notify('Nessun canale trovato')
+    end('videos')
+
+
+def tv_italia():
+    list_channels(S.italia(cfg()))
+
+
+def tv_italia_groups():
+    chans = _filter(S.italia(cfg()))
+    groups = {}
+    for c in chans:
+        groups.setdefault(S.CATEGORIE_IT.get(c['group'].lower(), c['group']), 0)
+        groups[S.CATEGORIE_IT.get(c['group'].lower(), c['group'])] += 1
+    for g in sorted(groups):
+        folder('%s  [COLOR FF8B9A99](%d)[/COLOR]' % (g, groups[g]), 'tv_italia_group', icon('it'), g=g)
+    end()
+
+
+def tv_italia_group(g):
+    chans = [c for c in S.italia(cfg()) if S.CATEGORIE_IT.get(c['group'].lower(), c['group']) == g]
+    list_channels(chans)
+
+
+def tv_categories():
+    for cid, label in S.categories(cfg()['ttl']):
+        folder(label, 'tv_category', icon('tv'), cid=cid)
+    end()
+
+
+def tv_category(cid):
+    list_channels(S.category(cid, cfg()))
+
+
+def tv_countries():
+    cs = S.countries(cfg()['ttl'])
+    first = [c for c in cs if c['code'] in ('IT', 'SM', 'VA', 'CH')]
+    rest = sorted([c for c in cs if c not in first], key=lambda c: c['name'])
+    for c in first + rest:
+        folder('%s %s' % (c.get('flag', ''), c['name']), 'tv_country', 'https://flagcdn.com/w320/%s.png' % c['code'].lower(), code=c['code'])
+    end()
+
+
+def tv_country(code):
+    list_channels(S.country(code, cfg()))
+
+
+def tv_freetv():
+    groups = S.freetv_groups(cfg())
+    for g in sorted(groups):
+        folder('%s  [COLOR FF8B9A99](%d)[/COLOR]' % (g, len(groups[g])), 'tv_freetv_group', icon('world'), g=g)
+    end()
+
+
+def tv_freetv_group(g):
+    list_channels(S.freetv_groups(cfg()).get(g, []), sort=False)
+
+
+def tv_custom(i=None):
+    lists = S.custom([s('m3u_1'), s('m3u_2'), s('m3u_3')], cfg()['ttl'])
+    if i is None:
+        for n, (label, chans) in enumerate(lists):
+            folder('%s  [COLOR FF8B9A99](%d)[/COLOR]' % (label, len(chans)), 'tv_custom', icon('tv'), i=str(n))
+        end()
+    else:
+        list_channels(lists[int(i)][1], sort=False)
+
+
+def all_channels():
+    c = cfg()
+    lists = [S.italia(c)]
+    if c['iptvorg']:
+        lists.append(S._load(S.IPTV + '/index.m3u', 'iptv-org', c['ttl'] * 2))
+    if c['freetv']:
+        lists.append(S._load(S.FREETV, 'Free-TV', c['ttl']))
+    for _, ch in S.custom([s('m3u_1'), s('m3u_2'), s('m3u_3')], c['ttl']):
+        lists.append(ch)
+    return S.merge(lists)
+
+
+def tv_search(q=None):
+    q = q or xbmcgui.Dialog().input('Nome del canale')
+    if not q:
+        return end()
+    ql = q.lower()
+    dp = xbmcgui.DialogProgress(); dp.create(NAME, 'Cerco "%s" in tutti gli elenchi…' % q)
+    chans = [ch for ch in all_channels() if ql in ch['name'].lower()]
+    dp.close()
+    list_channels(chans)
+
+
+def play_ch(u, n, l='', h='{}', a='[]'):
+    headers = json.loads(h or '{}')
+    alts = json.loads(a or '[]')
+    target = u
+    if alts and not net.is_alive(u, headers, timeout=5):
+        for alt in alts:
+            if net.is_alive(alt, headers, timeout=5):
+                target = alt
+                break
+    li = xbmcgui.ListItem(n, path=m3u.play_url({'url': target, 'headers': headers}))
+    li.setArt({'thumb': l, 'icon': l})
+    if '.m3u8' in target or '.mpd' in target:
+        li.setMimeType('application/vnd.apple.mpegurl' if '.m3u8' in target else 'application/dash+xml')
+        li.setContentLookup(False)
+        if xbmc.getCondVisibility('System.HasAddon(inputstream.adaptive)'):
+            li.setProperty('inputstream', 'inputstream.adaptive')
+            if '.mpd' in target:
+                li.setProperty('inputstream.adaptive.manifest_type', 'mpd')
+            if headers:
+                hs = urlencode(headers)
+                li.setProperty('inputstream.adaptive.stream_headers', hs)
+                li.setProperty('inputstream.adaptive.manifest_headers', hs)
+    xbmcplugin.setResolvedUrl(HANDLE, True, li)
+
+
+def tv_check():
+    chans = S.italia(cfg())
+    if not xbmcgui.Dialog().yesno(NAME, 'Verifico %d canali italiani.\nCi vorrà circa un minuto. Continuare?' % len(chans)):
+        return
+    dp = xbmcgui.DialogProgress(); dp.create(NAME, 'Verifica dei canali in corso…')
+    ok, done = [], 0
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        futs = {ex.submit(net.is_alive, c['url'], c.get('headers')): c for c in chans}
+        for f in as_completed(futs):
+            done += 1
+            c = futs[f]
+            if f.result():
+                ok.append(c['url'])
+            if dp.iscanceled():
+                break
+            dp.update(int(done * 100 / len(chans)), 'Controllati %d di %d\nFunzionanti: %d\n%s' % (done, len(chans), len(ok), c['name']))
+    dp.close()
+    save_json(ALIVE_FILE, {'ok': ok, 'time': time.time()})
+    xbmcgui.Dialog().ok(NAME, 'Canali funzionanti: [B]%d[/B] su %d.\nSono segnati con un pallino verde. Puoi mostrare solo questi dalle impostazioni.' % (len(ok), done))
+
+
+# ============================================================ Internet Archive
+def ia_menu():
+    for i, (label, _) in enumerate(S.IA_COLLECTIONS):
+        folder(label, 'ia_list', icon('film'), c=str(i))
+    folder('Cerca film gratuito', 'ia_search', icon('search'))
+    end()
+
+
+def ia_list(c=None, q=None, page='1', sort='downloads desc'):
+    page = int(page)
+    rows = int(float(s('page_size') or 40))
+    query = q if q is not None else S.IA_COLLECTIONS[int(c)][1]
+    if q is not None:
+        query = '(title:(%s) OR subject:(%s)) AND mediatype:(movies)' % (q, q)
+    try:
+        docs, total = S.ia_search(query, page, rows, sort)
+    except Exception:
+        notify('Internet Archive non risponde, riprova')
+        return end()
+    if page == 1 and q is None:
+        for key, label in S.IA_SORTS:
+            if key != sort:
+                folder('[COLOR FF6CC4D8]Ordina: %s[/COLOR]' % label, 'ia_list', icon('tools'), c=c, sort=key)
+    items = []
+    for d in docs:
+        ident = d['identifier']
+        title = d.get('title') or ident
+        if isinstance(title, list):
+            title = title[0]
+        year = d.get('year') or ''
+        if isinstance(year, list):
+            year = year[0]
+        li = xbmcgui.ListItem('%s%s' % (title, ' (%s)' % year if year and str(year)[:4] not in title else ''))
+        th = S.ia_thumb(ident)
+        li.setArt({'thumb': th, 'poster': th, 'icon': th, 'fanart': th})
+        tag = li.getVideoInfoTag()
+        tag.setTitle(title)
+        tag.setMediaType('movie')
+        try:
+            tag.setYear(int(str(year)[:4]))
+        except ValueError:
+            pass
+        desc = d.get('description', '')
+        if isinstance(desc, list):
+            desc = ' '.join(desc)
+        import re
+        tag.setPlot(re.sub(r'<[^>]+>', '', desc)[:1500])
+        if d.get('avg_rating'):
+            tag.setRating(float(d['avg_rating']) * 2)
+        li.setProperty('IsPlayable', 'true')
+        li.addContextMenuItems([fav_ctx(title, 'ia_play', th, ident=ident),
+                                ('Scegli il file da riprodurre', 'RunPlugin(%s)' % url(action='ia_choose', ident=ident))])
+        items.append((url(action='ia_play', ident=ident), li, False))
+    xbmcplugin.addDirectoryItems(HANDLE, items, len(items))
+    if page * rows < total:
+        kw = {'page': str(page + 1), 'sort': sort}
+        if q is not None:
+            kw['q'] = q
+        else:
+            kw['c'] = c
+        folder('[B]Pagina successiva (%d)[/B] →' % (page + 1), 'ia_list', icon('next'), **kw)
+    end('movies')
+
+
+def ia_search(q=None):
+    q = q or xbmcgui.Dialog().input('Titolo del film (anche in inglese)')
+    if not q:
+        return end()
+    ia_list(q=q)
+
+
+def ia_play(ident):
+    vids, meta = S.ia_files(ident, light=s('ia_quality') == '1')
+    if not vids:
+        notify('Nessun video riproducibile')
+        return xbmcplugin.setResolvedUrl(HANDLE, False, xbmcgui.ListItem())
+    li = xbmcgui.ListItem(meta.get('title', ident) if isinstance(meta.get('title'), str) else ident, path=vids[0]['url'])
+    li.setArt({'thumb': S.ia_thumb(ident)})
+    xbmcplugin.setResolvedUrl(HANDLE, True, li)
+
+
+def ia_choose(ident):
+    vids, meta = S.ia_files(ident)
+    if not vids:
+        return notify('Nessun video riproducibile')
+    labels = ['%s  (%d MB)' % (v['name'], v['size'] // 1048576) for v in vids]
+    i = xbmcgui.Dialog().select('Scegli il file', labels)
+    if i >= 0:
+        xbmc.Player().play(vids[i]['url'], xbmcgui.ListItem(vids[i]['name']))
+
+
+# ============================================================ TMDB
+def tmdb_key():
+    k = s('tmdb_key').strip()
+    if not k:
+        if xbmcgui.Dialog().yesno(NAME, 'Per questa sezione serve una chiave gratuita di TMDB.\n'
+                                  'Registrati su themoviedb.org → Impostazioni → API e copia la chiave.\nVuoi inserirla ora?'):
+            k = xbmcgui.Dialog().input('Chiave API TMDB')
+            if k:
+                ADDON.setSetting('tmdb_key', k.strip())
+    return k.strip()
+
+
+def tmdb_menu():
+    if not tmdb_key():
+        return end()
+    for i, (label, _, _) in enumerate(S.TMDB_LISTS):
+        folder(label, 'tmdb_list', icon('discover'), i=str(i))
+    folder('Per genere', 'tmdb_genres', icon('discover'))
+    folder('Cerca un film', 'tmdb_search', icon('search'), 'Trova un film e scopri dove vederlo legalmente in Italia.')
+    end()
+
+
+def tmdb_genres():
+    g = S.tmdb('/genre/movie/list', tmdb_key(), ttl=7 * 86400).get('genres', [])
+    for x in g:
+        folder(x['name'], 'tmdb_list', icon('discover'), genre=str(x['id']))
+    end()
+
+
+def tmdb_list(i=None, genre=None, q=None, page='1'):
+    key = tmdb_key()
+    if not key:
+        return end()
+    if q:
+        path, params = '/search/movie', {'query': q}
+    elif genre:
+        path, params = '/discover/movie', {'with_genres': genre, 'sort_by': 'popularity.desc'}
+    else:
+        _, path, params = S.TMDB_LISTS[int(i)]
+        params = dict(params)
+        if 'watch_region' in params:
+            params['watch_region'] = s('region') or 'IT'
+    params['page'] = page
+    try:
+        d = S.tmdb(path, key, params)
+    except Exception:
+        notify('TMDB non risponde: controlla la chiave API')
+        return end()
+    for m in d.get('results', []):
+        title = m.get('title') or m.get('original_title')
+        year = (m.get('release_date') or '')[:4]
+        poster = S.TMDB_IMG + 'w500' + m['poster_path'] if m.get('poster_path') else icon('film')
+        back = S.TMDB_IMG + 'w1280' + m['backdrop_path'] if m.get('backdrop_path') else FANART
+        li = xbmcgui.ListItem('%s%s' % (title, ' (%s)' % year if year else ''))
+        li.setArt({'thumb': poster, 'poster': poster, 'fanart': back, 'icon': poster})
+        tag = li.getVideoInfoTag()
+        tag.setTitle(title); tag.setOriginalTitle(m.get('original_title', '')); tag.setPlot(m.get('overview', ''))
+        tag.setMediaType('movie'); tag.setRating(float(m.get('vote_average') or 0)); tag.setVotes(int(m.get('vote_count') or 0))
+        if year:
+            tag.setYear(int(year))
+        xbmcplugin.addDirectoryItem(HANDLE, url(action='tmdb_movie', id=str(m['id'])), li, True)
+    p = int(page)
+    if p < min(d.get('total_pages', 1), 500):
+        kw = {'page': str(p + 1)}
+        if q: kw['q'] = q
+        elif genre: kw['genre'] = genre
+        else: kw['i'] = i
+        folder('[B]Pagina successiva (%d)[/B] →' % (p + 1), 'tmdb_list', icon('next'), **kw)
+    end('movies')
+
+
+def tmdb_search(q=None):
+    q = q or xbmcgui.Dialog().input('Titolo del film')
+    if not q:
+        return end()
+    tmdb_list(q=q)
+
+
+def tmdb_movie(id):
+    key = tmdb_key()
+    m = S.tmdb('/movie/%s' % id, key, {'append_to_response': 'videos,watch/providers,credits', 'include_video_language': 'it,en'})
+    title = m.get('title', '')
+    year = (m.get('release_date') or '')[:4]
+    poster = S.TMDB_IMG + 'w500' + m['poster_path'] if m.get('poster_path') else icon('film')
+    back = S.TMDB_IMG + 'w1280' + m['backdrop_path'] if m.get('backdrop_path') else FANART
+    director = ', '.join(c['name'] for c in m.get('credits', {}).get('crew', []) if c.get('job') == 'Director')
+    cast = ', '.join(c['name'] for c in m.get('credits', {}).get('cast', [])[:6])
+    info = '%s\n\n[B]Regia:[/B] %s\n[B]Cast:[/B] %s\n[B]Durata:[/B] %s min · [B]Voto:[/B] %.1f' % (
+        m.get('overview', ''), director, cast, m.get('runtime') or '?', m.get('vote_average') or 0)
+
+    def add(label, action, th=None, playable=False, **kw):
+        li = xbmcgui.ListItem(label)
+        li.setArt({'thumb': th or poster, 'poster': poster, 'fanart': back, 'icon': th or poster})
+        tag = li.getVideoInfoTag(); tag.setTitle(title); tag.setPlot(info)
+        if playable:
+            li.setProperty('IsPlayable', 'true')
+        xbmcplugin.addDirectoryItem(HANDLE, url(action=action, **kw), li, not playable)
+
+    # Trailer
+    vids = [v for v in m.get('videos', {}).get('results', []) if v.get('site') == 'YouTube' and v.get('type') in ('Trailer', 'Teaser')]
+    vids.sort(key=lambda v: (v.get('iso_639_1') != 'it', v.get('type') != 'Trailer'))
+    for v in vids[:3]:
+        add('[COLOR FFF0A04B]▶ Trailer[/COLOR] %s %s' % (v.get('name', ''), '(ITA)' if v.get('iso_639_1') == 'it' else ''), 'yt_play', playable=True, vid=v['key'])
+
+    # Dove vederlo
+    region = (s('region') or 'IT').upper()
+    pr = m.get('watch/providers', {}).get('results', {}).get(region, {})
+    kinds = [('free', 'Gratis'), ('ads', 'Gratis con pubblicità'), ('flatrate', 'In abbonamento'), ('rent', 'Noleggio'), ('buy', 'Acquisto')]
+    found = False
+    for k, label in kinds:
+        for p in pr.get(k, []):
+            found = True
+            logo = S.TMDB_IMG + 'w154' + p['logo_path'] if p.get('logo_path') else None
+            add('[COLOR FF6CC4D8]%s:[/COLOR] %s' % (label, p['provider_name']), 'noop', logo, link=pr.get('link', ''))
+    if not found:
+        add('[COLOR FF8B9A99]Nessuna piattaforma italiana disponibile al momento[/COLOR]', 'noop')
+
+    # Versione gratuita su Internet Archive
+    add('[COLOR FF5CC28A]Cerca versione gratuita su Internet Archive[/COLOR]', 'ia_list', icon('film'), q=m.get('original_title') or title)
+    # Film simili
+    add('Film simili', 'tmdb_similar', icon('discover'), id=id)
+    end('videos', cache=False)
+
+
+def tmdb_similar(id, page='1'):
+    key = tmdb_key()
+    d = S.tmdb('/movie/%s/recommendations' % id, key, {'page': page})
+    for m in d.get('results', []):
+        title = m.get('title'); year = (m.get('release_date') or '')[:4]
+        poster = S.TMDB_IMG + 'w500' + m['poster_path'] if m.get('poster_path') else icon('film')
+        folder('%s%s' % (title, ' (%s)' % year if year else ''), 'tmdb_movie', poster, m.get('overview', ''), id=str(m['id']))
+    end('movies')
+
+
+# ============================================================ Anime e cartoni
+def has_youtube():
+    return xbmc.getCondVisibility('System.HasAddon(plugin.video.youtube)')
+
+
+def need_youtube():
+    if has_youtube():
+        return True
+    if xbmcgui.Dialog().yesno(NAME, 'Per questi canali serve l\'addon YouTube ufficiale di Kodi.\nVuoi installarlo ora?'):
+        xbmc.executebuiltin('InstallAddon(plugin.video.youtube)', True)
+    return has_youtube()
+
+
+def anime_menu():
+    for label, cid, plot in ANIME_YT:
+        li = xbmcgui.ListItem(label)
+        li.setArt({'thumb': icon('anime'), 'icon': icon('anime'), 'fanart': FANART})
+        li.getVideoInfoTag().setPlot(plot + '\n(canale YouTube ufficiale)')
+        xbmcplugin.addDirectoryItem(HANDLE, url(action='yt_channel', cid=cid), li, True)
+    folder('Canali TV per ragazzi e animazione (Italia)', 'tv_italia_kids', icon('tv'))
+    folder('Canali TV di animazione (mondo)', 'tv_category', icon('tv'), cid='animation')
+    folder('Cartoni animati classici (Internet Archive)', 'ia_list', icon('film'), c='8')
+    folder('Film d\'animazione (Internet Archive)', 'ia_list', icon('film'), c='12')
+    end()
+
+
+def tv_italia_kids():
+    chans = [c for c in S.italia(cfg()) if c['group'].lower() in ('kids', 'animation', 'family') or any(
+        w in c['name'].lower() for w in ('kids', 'gulp', 'yoyo', 'boing', 'cartoon', 'frisbee', 'k2', 'super!', 'cartoonito', 'deakids'))]
+    list_channels(chans)
+
+
+def yt_channel(cid):
+    if need_youtube():
+        xbmc.executebuiltin('Container.Update(plugin://plugin.video.youtube/channel/%s/)' % cid)
+    end()
+
+
+def yt_play(vid):
+    if not need_youtube():
+        return xbmcplugin.setResolvedUrl(HANDLE, False, xbmcgui.ListItem())
+    li = xbmcgui.ListItem(path='plugin://plugin.video.youtube/play/?video_id=%s' % vid)
+    xbmcplugin.setResolvedUrl(HANDLE, True, li)
+
+
+# ============================================================ ricerca globale
+def search_all():
+    q = xbmcgui.Dialog().input('Cosa cerchi? (canale o film)')
+    if not q:
+        return end()
+    folder('Canali TV con "%s"' % q, 'tv_search', icon('tv'), q=q)
+    folder('Film gratuiti con "%s" (Internet Archive)' % q, 'ia_list', icon('film'), q=q)
+    if s('tmdb_key'):
+        folder('Dove vedere "%s" (TMDB)' % q, 'tmdb_search', icon('discover'), q=q)
+    end(cache=False)
+
+
+# ============================================================ preferiti
+def fav_add(item):
+    it = json.loads(item)
+    favs = load_json(FAV_FILE, [])
+    if not any(f['url'] == it['url'] for f in favs):
+        favs.append(it)
+        save_json(FAV_FILE, favs)
+    notify('Aggiunto ai preferiti')
+
+
+def fav_del(u):
+    favs = [f for f in load_json(FAV_FILE, []) if f['url'] != u]
+    save_json(FAV_FILE, favs)
+    xbmc.executebuiltin('Container.Refresh')
+
+
+def fav_list():
+    favs = load_json(FAV_FILE, [])
+    for f in favs:
+        li = xbmcgui.ListItem(f['label'])
+        th = f.get('thumb') or ICON
+        li.setArt({'thumb': th, 'icon': th, 'fanart': FANART})
+        if not f.get('folder'):
+            li.setProperty('IsPlayable', 'true')
+        li.addContextMenuItems([('Rimuovi dai preferiti', 'RunPlugin(%s)' % url(action='fav_del', u=f['url']))])
+        xbmcplugin.addDirectoryItem(HANDLE, f['url'], li, bool(f.get('folder')))
+    if not favs:
+        notify('Nessun preferito: tieni premuto OK su un canale o un film per aggiungerlo')
+    end(cache=False)
+
+
+# ============================================================ strumenti
+def tools_menu():
+    folder('Verifica canali italiani funzionanti', 'tv_check', icon('tools'))
+    folder('Aggiorna tutti gli elenchi (svuota cache)', 'clear', icon('tools'))
+    folder('Impostazioni', 'settings', icon('tools'))
+    folder('Informazioni sulle fonti', 'about', icon('tools'))
+    end(cache=False)
+
+
+def about():
+    xbmcgui.Dialog().textviewer(NAME,
+        '[B]Fonti TV[/B]\n'
+        '• iptv-org (github.com/iptv-org/iptv): elenco pubblico di canali trasmessi gratuitamente in streaming\n'
+        '• Free-TV/IPTV (github.com/Free-TV/IPTV): solo canali gratuiti e ufficiali\n'
+        '• Le tue liste M3U personali (impostazioni)\n\n'
+        '[B]Film[/B]\n'
+        '• Internet Archive (archive.org): film di pubblico dominio e con licenza libera\n'
+        '• TMDB (themoviedb.org): catalogo, trailer e piattaforme dove vedere i film legalmente\n\n'
+        '[B]Anime e cartoni[/B]\n'
+        '• Canali YouTube ufficiali (Yamato, DYNIT, Rai Kids, Gundam, Muse Asia, Toei)\n\n'
+        'Questo addon non ospita contenuti e non usa siti di streaming non autorizzati.')
+
+
+def router():
+    a = ARGS.pop('action', None)
+    routes = {
+        None: root, 'tv_menu': tv_menu, 'tv_italia': tv_italia, 'tv_italia_groups': tv_italia_groups, 'tv_italia_group': tv_italia_group,
+        'tv_categories': tv_categories, 'tv_category': tv_category, 'tv_countries': tv_countries, 'tv_country': tv_country,
+        'tv_freetv': tv_freetv, 'tv_freetv_group': tv_freetv_group, 'tv_custom': tv_custom, 'tv_search': tv_search,
+        'tv_check': tv_check, 'play_ch': play_ch, 'tv_italia_kids': tv_italia_kids,
+        'ia_menu': ia_menu, 'ia_list': ia_list, 'ia_search': ia_search, 'ia_play': ia_play, 'ia_choose': ia_choose,
+        'tmdb_menu': tmdb_menu, 'tmdb_list': tmdb_list, 'tmdb_genres': tmdb_genres, 'tmdb_search': tmdb_search,
+        'tmdb_movie': tmdb_movie, 'tmdb_similar': tmdb_similar,
+        'anime_menu': anime_menu, 'yt_channel': yt_channel, 'yt_play': yt_play,
+        'search_all': search_all, 'fav_add': fav_add, 'fav_del': fav_del, 'fav_list': fav_list,
+        'tools_menu': tools_menu, 'about': about,
+        'clear': lambda: notify('Cache svuotata: %d elenchi saranno riscaricati' % net.clear_cache()),
+        'settings': lambda: ADDON.openSettings(),
+        'noop': lambda **k: None,
+    }
+    fn = routes.get(a)
+    if fn is None:
+        return root()
+    fn(**ARGS)
+
+
+if __name__ == '__main__':
+    router()
