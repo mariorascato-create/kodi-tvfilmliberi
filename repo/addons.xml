@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.tvfilmliberi" name="TV e Film Liberi" version="1.2.0" provider-name="TV e Film Liberi">
+<addon id="plugin.video.tvfilmliberi" name="TV e Film Liberi" version="1.2.1" provider-name="TV e Film Liberi">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
   </requires>
@@ -20,7 +20,7 @@
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>1.2.0 - Catalogo dinamico, scansione tutte le piattaforme TMDB/JustWatch per paese, uscite recenti, deduplicazione, rapporto errori, ricerca aggiornata e generi italiani</news>
+    <news>1.2.1 - Ricerca film per anno e decennio (dal 1888), titolo e genere per anno, filtro delle piattaforme autorizzate, paginazione.</news>
   </extension>
 </addon>
 <addon id="repository.tvfilmliberi" name="Repository TV e Film Liberi" version="1.0.0" provider-name="mariorascato-create">
