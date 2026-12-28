@@ -148,6 +148,7 @@ def root():
     folder(head, 'news_menu', icon('search'), 'Scansiona tutte le fonti e mostra quanti canali e film sono disponibili e quali sono nuovi.\n\nVersione addon: %s' % ADDON.getAddonInfo('version'))
     folder('[B]TV in diretta[/B]', 'tv_menu', icon('tv'), 'Canali gratuiti italiani e di tutto il mondo da più elenchi pubblici.')
     folder('[B]Film gratuiti[/B]', 'ia_menu', icon('film'), 'Migliaia di film completi, gratuiti e di pubblico dominio da Internet Archive.')
+    folder('[B]Film per anno[/B]', 'tmdb_years', icon('film'), 'Scegli un anno di uscita, cerca un titolo o un genere.')
     folder('[B]Scopri film[/B]', 'tmdb_menu', icon('discover'), 'Novità, classifiche e piattaforme italiane dove vedere ogni film legalmente (TMDB).')
     folder('[B]Anime e cartoni[/B]', 'anime_menu', icon('anime'), 'Anime e cartoni dai canali ufficiali gratuiti e dai canali TV per ragazzi.')
     folder('Cerca ovunque', 'search_all', icon('search'), 'Cerca un canale TV o un film in tutte le fonti.')
@@ -459,6 +460,7 @@ def tmdb_menu():
     if not tmdb_key():
         return end()
     catalog.request(PROFILE)
+    folder('[B]Ricerca film per anno[/B]', 'tmdb_years', icon('search'))
     folder('[B]Ultime uscite su tutte le piattaforme[/B]', 'catalog_latest', icon('film'))
     folder('Tutte le piattaforme italiane', 'catalog_providers', icon('discover'))
     folder('Scansiona tutte le piattaforme ora', 'catalog_scan', icon('search'))
@@ -471,27 +473,92 @@ def tmdb_menu():
     end(cache=False)
 
 
-def tmdb_genres():
-    g = S.tmdb('/genre/movie/list', tmdb_key(), ttl=7 * 86400).get('genres', [])
+def tmdb_years(decade=None):
+    from datetime import date
+    current = date.today().year
+    if decade is not None:
+        try:
+            start = int(decade)
+        except (ValueError, TypeError):
+            return end(cache=False)
+        years = range(min(start + 9, current), max(start, catalog.FIRST_YEAR) - 1, -1)
+        for year in years:
+            folder(str(year), 'tmdb_year_menu', icon('film'), year=str(year))
+    else:
+        folder('Inserisci un anno (1888 - %d)' % current, 'tmdb_year_input', icon('search'))
+        for year in range(current, max(current - 10, catalog.FIRST_YEAR - 1), -1):
+            folder(str(year), 'tmdb_year_menu', icon('film'), year=str(year))
+        for start in range(((current - 10) // 10) * 10, 1879, -10):
+            folder('%d - %d' % (max(start, catalog.FIRST_YEAR), min(start + 9, current)),
+                   'tmdb_years', icon('film'), decade=str(start))
+    end(cache=False)
+
+
+def tmdb_year_input():
+    value = xbmcgui.Dialog().input('Anno di uscita (quattro cifre)')
+    if not value:
+        return end(cache=False)
+    return tmdb_year_menu(value)
+
+
+def tmdb_year_menu(year):
+    try:
+        year = str(catalog.valid_year(year))
+    except ValueError:
+        notify('Anno non valido: scegli dal 1888 a oggi')
+        return end(cache=False)
+    folder('Tutti i film del ' + year, 'tmdb_list', icon('film'), year=year)
+    folder('Disponibili sulle piattaforme del paese selezionato', 'tmdb_list', icon('discover'),
+           year=year, available='1')
+    folder('Film del ' + year + ' per genere', 'tmdb_genres', icon('discover'), year=year)
+    folder('Cerca un titolo del ' + year, 'tmdb_search', icon('search'), year=year)
+    end(cache=False)
+
+
+def tmdb_genres(year=None):
+    key = tmdb_key()
+    if not key:
+        return end(cache=False)
+    if year is not None:
+        try:
+            year = str(catalog.valid_year(year))
+        except ValueError:
+            return end(cache=False)
+    try:
+        g = S.tmdb('/genre/movie/list', key, ttl=7 * 86400).get('genres', [])
+    except Exception:
+        notify('Impossibile caricare i generi TMDB')
+        return end(cache=False)
     for x in g:
-        folder(x['name'], 'tmdb_list', icon('discover'), genre=str(x['id']))
+        kw = {'genre': str(x['id'])}
+        if year is not None:
+            kw['year'] = year
+        folder(x['name'], 'tmdb_list', icon('discover'), **kw)
     end()
 
 
-def tmdb_list(i=None, genre=None, q=None, page='1', provider=None, latest=None):
+def tmdb_list(i=None, genre=None, q=None, page='1', provider=None, latest=None, year=None, available=None):
     key = tmdb_key()
     if not key:
         return end()
     region = catalog.region_code(s('region'))
+    if year is not None:
+        try:
+            year = str(catalog.valid_year(year))
+        except ValueError:
+            notify('Anno non valido')
+            return end(cache=False)
     if q:
         try:
-            movies, total, partial = catalog.search(key, q, region)
+            movies, total, partial = catalog.search(key, q, region, year=year)
         except Exception:
             notify('Ricerca TMDB non riuscita: controlla rete e chiave API')
             return end(cache=False)
         info('%d risultati datati distinti%s' % (len(movies), ' (prime 5 pagine di %d risultati)' % total if partial else ''))
         movie_items(movies)
         return end('movies', cache=False)
+    elif year is not None:
+        path, params = '/discover/movie', catalog.year_params(year, genre, available == '1', region)
     elif provider or latest or genre:
         path, params = '/discover/movie', catalog.recent_params(region, days=365 if genre else catalog.DAYS)
         if provider:
@@ -517,13 +584,19 @@ def tmdb_list(i=None, genre=None, q=None, page='1', provider=None, latest=None):
         if q:
             notify('Trovati %s film per "%s"' % (tot, q))
     movies = d.get('results', [])
-    if provider or latest or genre:
+    if year is not None:
+        movies = catalog.year_movies(movies, year)
+    elif provider or latest or genre:
         movies = catalog.unique_movies(movies)
     movie_items(movies)
     p = int(page)
     if p < min(d.get('total_pages', 1), 500):
         kw = {'page': str(p + 1)}
-        if provider: kw['provider'] = provider
+        if year is not None:
+            kw['year'] = year
+            if genre: kw['genre'] = genre
+            if available: kw['available'] = available
+        elif provider: kw['provider'] = provider
         elif latest: kw['latest'] = latest
         elif genre: kw['genre'] = genre
         else: kw['i'] = i
@@ -623,11 +696,11 @@ def catalog_report():
     end(cache=False)
 
 
-def tmdb_search(q=None):
-    q = q or xbmcgui.Dialog().input('Titolo del film')
+def tmdb_search(q=None, year=None):
+    q = q or xbmcgui.Dialog().input('Titolo del film' + (' (' + str(year) + ')' if year else ''))
     if not q:
         return end()
-    tmdb_list(q=q)
+    tmdb_list(q=q, year=year)
 
 
 def tmdb_movie(id):
@@ -893,6 +966,7 @@ def router():
         'tv_check': tv_check, 'play_ch': play_ch, 'tv_italia_kids': tv_italia_kids,
         'ia_menu': ia_menu, 'ia_list': ia_list, 'ia_search': ia_search, 'ia_play': ia_play, 'ia_choose': ia_choose,
         'tmdb_menu': tmdb_menu, 'tmdb_list': tmdb_list, 'tmdb_genres': tmdb_genres, 'tmdb_search': tmdb_search,
+        'tmdb_years': tmdb_years, 'tmdb_year_input': tmdb_year_input, 'tmdb_year_menu': tmdb_year_menu,
         'tmdb_movie': tmdb_movie, 'tmdb_similar': tmdb_similar, 'provider_info': provider_info,
         'catalog_latest': catalog_latest, 'catalog_providers': catalog_providers,
         'catalog_scan': catalog_scan, 'catalog_report': catalog_report,
