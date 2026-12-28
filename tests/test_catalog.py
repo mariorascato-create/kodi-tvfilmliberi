@@ -60,6 +60,35 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(api.call_count,5)
             self.assertTrue(partial)
 
+    def test_year_params_and_validation(self):
+        today = date(2026, 12, 28)
+        p = catalog.year_params('1985', genre=28, available=True, region='it', today=today)
+        self.assertEqual(p['primary_release_year'], 1985)
+        self.assertEqual(p['primary_release_date.lte'], '1985-12-31')
+        self.assertEqual(p['with_genres'], '28')
+        self.assertEqual(p['watch_region'], 'IT')
+        self.assertEqual(catalog.year_params('2026', today=today)['primary_release_date.lte'], '2026-12-28')
+        self.assertNotIn('watch_region', catalog.year_params(2000, today=today))
+        for bad in ['0', '1887', '2027', 'abcd', '2026.5']:
+            with self.assertRaises(ValueError):
+                catalog.valid_year(bad, today)
+
+    def test_year_dedup_and_filter(self):
+        today = date(2026, 12, 28)
+        rows = [film(1, release_date='1985-01-01'), film(1, release_date='1985-01-01'),
+                film(2, release_date='1984-12-31'), film(3, release_date='1985-11-01'),
+                film(4, release_date='1985-12-01', adult=True)]
+        self.assertEqual([x['id'] for x in catalog.year_movies(rows, 1985, today)], [3, 1])
+
+    def test_search_title_by_year(self):
+        response = {'total_results': 2, 'total_pages': 1,
+                    'results': [film(1, release_date='1999-01-01'), film(2, release_date='2000-01-01')]}
+        with patch.object(sources, 'tmdb', return_value=response) as api:
+            r, total, partial = catalog.search('test', 'Film', year='1999')
+            self.assertEqual(api.call_args.args[2]['primary_release_year'], 1999)
+            self.assertEqual([m['id'] for m in r], [1])
+            self.assertFalse(partial)
+
     def test_strict_no_stale(self):
         with tempfile.TemporaryDirectory() as d:
             net.set_cache_dir(d)
