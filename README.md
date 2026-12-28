@@ -50,3 +50,20 @@ L'addon non ospita contenuti e usa solo flussi pubblici gratuiti, opere di pubbl
 python3 build.py   # rigenera repo/ e repository.tvfilmliberi.zip
 ```
 Per pubblicare un aggiornamento aumenta `version` in `plugin.video.tvfilmliberi/addon.xml`, esegui `build.py` e fai push.
+
+
+## Versione 1.2.0 – 28 dicembre 2026
+
+Il menu Scopri film ora contiene:
+- Ultime uscite: catalogo locale aggiornato in background; finestra mobile di 90 giorni.
+- Tutte le piattaforme del paese: elenco dinamico TMDB/JustWatch, senza lista fissa.
+- Scansione manuale e rapporto per piattaforma: fino a 2 pagine (40 titoli) per servizio, risultati uniti per ID TMDB e ordinati per data; le ricerche per singola piattaforma continuano sulle pagine successive.
+- Ricerca per titolo: fino alle prime 5 pagine TMDB, deduplicate e ordinate per data.
+- Generi italiani, locandine, dettagli e verifica aggiornata delle offerte su scheda film.
+
+La scansione richiede una chiave TMDB valida. Non si tratta di un database statico di uscite verificate al 28/12/2026: il catalogo viene popolato sul dispositivo dalla data locale a ogni apertura e periodicamente. La disponibilità è fornita da JustWatch tramite TMDB; la qualità HD/4K, riproducibilità, abbonamento e disponibilità effettiva devono essere verificate nel servizio ufficiale. Nessuna garanzia che tutti i portali esistenti siano indicizzati. TMDB e JustWatch non forniscono in generale link diretti ai flussi.
+
+### Pubblicazione su GitHub
+Copia tutti i file del pacchetto sorgente (incluse la cartella repo/ e le cartelle degli addon) nella radice di mariorascato-create/kodi-tvfilmliberi, mantenendo .nojekyll, e pubblica su main. Verifica che GitHub Pages serva repo/addons.xml e la versione 1.2.0. Gli URL e gli identificativi addon non sono cambiati; il servizio continua a controllare lo stesso indirizzo. Per installare subito, usa lo ZIP plugin.video.tvfilmliberi-1.2.0.zip con Kodi > Installa da file zip. I test locali non includono il dispositivo Kodi né chiamate TMDB con una chiave reale.
+
+Test locali: python3 -m unittest discover -s tests -v
